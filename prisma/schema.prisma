@@ -1,0 +1,773 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ==========================================
+// 1. CORE & IDENTITY
+// ==========================================
+
+model Tenant {
+  id         BigInt    @id @default(autoincrement()) @map("tenant_id")
+  name       String    @db.VarChar(150)
+  subdomain  String    @unique @db.VarChar(80)
+  plan       String    @db.VarChar(20) // Starter, Professional, Enterprise, White-Label
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  companies   Company[]
+  users       User[]
+  roles       Role[]
+  bookings    Booking[]
+
+  @@map("tenants")
+}
+
+model Company {
+  id           BigInt    @id @default(autoincrement()) @map("company_id")
+  tenantId     BigInt    @map("tenant_id")
+  name         String    @db.VarChar(150)
+  gstin        String?   @db.VarChar(15)
+  pan          String?   @db.VarChar(10)
+  baseCurrency String    @default("INR") @db.Char(3) @map("base_currency")
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branches       Branch[]
+  users          User[]
+  leads          Lead[]
+  contacts       Contact[]
+  pipelineStages PipelineStage[]
+  vendors        Vendor[]
+  properties     Property[]
+  expenses       Expense[]
+
+  @@map("companies")
+}
+
+model Branch {
+  id        BigInt    @id @default(autoincrement()) @map("branch_id")
+  companyId BigInt    @map("company_id")
+  name      String    @db.VarChar(150)
+  location  String?   @db.VarChar(255)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  users   User[]
+
+  @@map("branches")
+}
+
+model User {
+  id           BigInt    @id @default(autoincrement()) @map("user_id")
+  tenantId     BigInt    @map("tenant_id")
+  companyId    BigInt?   @map("company_id")
+  branchId     BigInt?   @map("branch_id")
+  email        String    @unique @db.VarChar(150)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  firstName    String    @map("first_name") @db.VarChar(80)
+  lastName     String    @map("last_name") @db.VarChar(80)
+  phone        String?   @db.VarChar(20)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  branch    Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  userRoles UserRole[]
+  leads     Lead[]          @relation("LeadOwner")
+  auditLogs AuditLog[]
+  tasks     EventTask[]     @relation("TaskAssignee")
+  trips     TransportTrip[] @relation("TripDriver")
+  guides    TransportTrip[] @relation("TripGuide")
+
+  @@map("users")
+}
+
+model Role {
+  id          BigInt    @id @default(autoincrement()) @map("role_id")
+  tenantId    BigInt?   @map("tenant_id") // Null means platform global default roles
+  name        String    @db.VarChar(50)
+  description String?   @db.VarChar(255)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  tenant          Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@unique([tenantId, name])
+  @@map("roles")
+}
+
+model Permission {
+  id          BigInt   @id @default(autoincrement()) @map("permission_id")
+  code        String   @unique @db.VarChar(50) // e.g., CRM_LEAD_CREATE, FIN_INVOICE_APPROVE
+  description String?  @db.VarChar(255)
+  module      String   @db.VarChar(50)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       BigInt @map("role_id")
+  permissionId BigInt @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId BigInt @map("user_id")
+  roleId BigInt @map("role_id")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+// ==========================================
+// 2. CRM & PIPELINE
+// ==========================================
+
+model Contact {
+  id        BigInt    @id @default(autoincrement()) @map("contact_id")
+  companyId BigInt    @map("company_id")
+  firstName String    @map("first_name") @db.VarChar(80)
+  lastName  String    @map("last_name") @db.VarChar(80)
+  email     String?   @db.VarChar(150)
+  phone     String    @db.VarChar(20)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leads   Lead[]
+
+  @@map("contacts")
+}
+
+model PipelineStage {
+  id        BigInt    @id @default(autoincrement()) @map("stage_id")
+  companyId BigInt    @map("company_id")
+  name      String    @db.VarChar(50) // New, Contacted, Qualified, Proposal, Negotiation, Won, Lost
+  sortOrder Int       @map("sort_order")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leads   Lead[]
+
+  @@unique([companyId, name])
+  @@map("pipeline_stages")
+}
+
+model Lead {
+  id        BigInt    @id @default(autoincrement()) @map("lead_id")
+  companyId BigInt    @map("company_id")
+  contactId BigInt    @map("contact_id")
+  stageId   BigInt    @map("stage_id")
+  ownerId   BigInt    @map("owner_id")
+  source    String    @db.VarChar(50) // Web, WhatsApp, Referral, Ads, Walk-In
+  eventType String    @map("event_type") @db.VarChar(50) // Wedding, Corporate, Tour, Banquet
+  eventDate DateTime? @map("event_date") @db.Date
+  budget    Decimal   @db.Decimal(14, 2)
+  notes     String?   @db.Text
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contact    Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  stage      PipelineStage @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  owner      User          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  quotations Quotation[]
+
+  @@map("leads")
+}
+
+// ==========================================
+// 3. QUOTATION & SALES
+// ==========================================
+
+model Quotation {
+  id         BigInt    @id @default(autoincrement()) @map("quotation_id")
+  leadId     BigInt    @map("lead_id")
+  version    Int       @default(1)
+  subtotal   Decimal   @db.Decimal(14, 2)
+  tax        Decimal   @db.Decimal(14, 2)
+  total      Decimal   @db.Decimal(14, 2)
+  margin     Decimal   @db.Decimal(14, 2)
+  status     String    @default("Draft") @db.VarChar(20) // Draft, Sent, Approved, Expired, Revised
+  expiryDate DateTime? @map("expiry_date") @db.Date
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  lead           Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  quotationLines QuotationLine[]
+  bookings       Booking[]
+
+  @@map("quotations")
+}
+
+model QuotationLine {
+  id          BigInt  @id @default(autoincrement()) @map("line_id")
+  quotationId BigInt  @map("quotation_id")
+  itemType    String  @map("item_type") @db.VarChar(40) // Venue, Package, VendorService, RoomBlock
+  description String  @db.VarChar(255)
+  quantity    Int     @default(1)
+  cost        Decimal @db.Decimal(14, 2)
+  rate        Decimal @db.Decimal(14, 2)
+  taxRate     Decimal @default(18.0) @map("tax_rate") @db.Decimal(5, 2) // Standard 18% GST
+  amount      Decimal @db.Decimal(14, 2)
+
+  quotation Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@map("quotation_lines")
+}
+
+// ==========================================
+// 4. BOOKINGS, HOLDS & PROJECTS
+// ==========================================
+
+model Booking {
+  id            BigInt    @id @default(autoincrement()) @map("booking_id")
+  tenantId      BigInt    @map("tenant_id")
+  quotationId   BigInt    @map("quotation_id")
+  bookingRef    String    @unique @map("booking_ref") @db.VarChar(30) // E.g., EH-2026-0001
+  status        String    @default("Tentative") @db.VarChar(20) // Tentative, Confirmed, Completed, Cancelled
+  holdExpiresAt DateTime? @map("hold_expires_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  quotation    Quotation     @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  bookingHolds BookingHold[]
+  deposits     Deposit[]
+  events       Event[]
+  invoices     Invoice[]
+
+  @@map("bookings")
+}
+
+model BookingHold {
+  id         BigInt    @id @default(autoincrement()) @map("hold_id")
+  bookingId  BigInt    @map("booking_id")
+  resourceId String    @map("resource_id") @db.VarChar(100) // Venue-12, Room-101
+  heldFrom   DateTime  @map("held_from")
+  heldTo     DateTime  @map("held_to")
+  expiresAt  DateTime  @map("expires_at")
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("booking_holds")
+}
+
+model Deposit {
+  id          BigInt   @id @default(autoincrement()) @map("deposit_id")
+  bookingId   BigInt   @map("booking_id")
+  amountDue   Decimal  @map("amount_due") @db.Decimal(14, 2)
+  amountPaid  Decimal  @default(0.0) @map("amount_paid") @db.Decimal(14, 2)
+  dueDate     DateTime @map("due_date") @db.Date
+  status      String   @default("Unpaid") @db.VarChar(20) // Unpaid, PartiallyPaid, Paid, Overdue
+  paymentTerm String?  @map("payment_term") @db.VarChar(50) // Advance, Milestone 2, Final
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("deposits")
+}
+
+// ==========================================
+// 5. EVENT OPERATION
+// ==========================================
+
+model Event {
+  id        BigInt    @id @default(autoincrement()) @map("event_id")
+  bookingId BigInt    @map("booking_id")
+  title     String    @db.VarChar(150)
+  startDt   DateTime  @map("start_dt")
+  endDt     DateTime  @map("end_dt")
+  headcount Int       @default(0)
+  status    String    @default("Planning") @db.VarChar(20) // Planning, Live, Completed, Cancelled
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  booking        Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  eventTasks     EventTask[]
+  eventVendors   EventVendor[]
+  eventGuests    EventGuest[]
+  budgets        Budget[]
+  reservations   Reservation[]
+  purchaseOrders PurchaseOrder[]
+  transportTrips TransportTrip[]
+
+  @@map("events")
+}
+
+model EventTask {
+  id          BigInt    @id @default(autoincrement()) @map("task_id")
+  eventId     BigInt    @map("event_id")
+  assigneeId  BigInt?   @map("assignee_id")
+  title       String    @db.VarChar(150)
+  description String?   @db.Text
+  status      String    @default("Pending") @db.VarChar(20) // Pending, In_Progress, Completed, Overdue
+  priority    String    @default("Medium") @db.VarChar(15) // High, Medium, Low
+  dueDate     DateTime? @map("due_date")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  event    Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assignee User? @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@map("event_tasks")
+}
+
+model Budget {
+  id          BigInt   @id @default(autoincrement()) @map("budget_id")
+  eventId     BigInt   @map("event_id")
+  category    String   @db.VarChar(50) // Catering, Decor, AV, Staffing, Accommodations
+  estimated   Decimal  @db.Decimal(14, 2)
+  actual      Decimal  @default(0.0) @db.Decimal(14, 2)
+  variance    Decimal  @default(0.0) @db.Decimal(14, 2)
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@map("budgets")
+}
+
+// ==========================================
+// 6. GUEST & HOSPITALITY MANAGEMENT
+// ==========================================
+
+model Guest {
+  id          BigInt    @id @default(autoincrement()) @map("guest_id")
+  firstName   String    @map("first_name") @db.VarChar(80)
+  lastName    String    @map("last_name") @db.VarChar(80)
+  email       String?   @db.VarChar(150)
+  phone       String?   @db.VarChar(20)
+  category    String    @default("Standard") @db.VarChar(30) // VIP, Family, Corporate, Staff
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  eventGuests    EventGuest[]
+  rsvps          RSVP[]
+  seatingLists   Seating[]
+  accommodations Accommodation[]
+  reservations   Reservation[]
+
+  @@map("guests")
+}
+
+model EventGuest {
+  eventId BigInt @map("event_id")
+  guestId BigInt @map("guest_id")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  guest Guest @relation(fields: [guestId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, guestId])
+  @@map("event_guests")
+}
+
+model RSVP {
+  id             BigInt    @id @default(autoincrement()) @map("rsvp_id")
+  eventId        BigInt    @map("event_id")
+  guestId        BigInt    @map("guest_id")
+  status         String    @default("Pending") @db.VarChar(20) // Pending, Attending, Declined, Tentative
+  headcount      Int       @default(0)
+  dietaryNotes   String?   @map("dietary_notes") @db.VarChar(255)
+  responseSource String    @default("Portal") @map("response_source") @db.VarChar(20) // Portal, WhatsApp, Call
+  respondedAt    DateTime? @map("responded_at")
+
+  guest Guest @relation(fields: [guestId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, guestId])
+  @@map("rsvp")
+}
+
+model Seating {
+  id          BigInt  @id @default(autoincrement()) @map("seating_id")
+  eventId     BigInt  @map("event_id")
+  guestId     BigInt  @map("guest_id")
+  tableName   String  @map("table_name") @db.VarChar(50)
+  seatNumber  Int?    @map("seat_number")
+
+  guest Guest @relation(fields: [guestId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, guestId])
+  @@map("seating")
+}
+
+model Accommodation {
+  id            BigInt    @id @default(autoincrement()) @map("accommodation_id")
+  guestId       BigInt    @map("guest_id")
+  reservationId BigInt?   @map("reservation_id")
+  sharingType   String    @default("Single") @map("sharing_type") @db.VarChar(30) // Single, Double, ExtraBed
+  checkInDate   DateTime  @map("check_in_date") @db.Date
+  checkOutDate  DateTime  @map("check_out_date") @db.Date
+  notes         String?   @db.VarChar(255)
+
+  guest       Guest        @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  reservation Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+
+  @@map("accommodations")
+}
+
+// ==========================================
+// 7. VENDOR MANAGEMENT
+// ==========================================
+
+model Vendor {
+  id            BigInt    @id @default(autoincrement()) @map("vendor_id")
+  companyId     BigInt    @map("company_id")
+  name          String    @db.VarChar(150)
+  category      String    @db.VarChar(50) // Decorator, Caterer, Florist, DJ, Makeup
+  gstin         String?   @db.VarChar(15)
+  pan           String?   @db.VarChar(10)
+  bankDetails   String?   @map("bank_details") @db.Text
+  rating        Decimal   @default(5.00) @db.Decimal(3, 2)
+  isBlacklisted Boolean   @default(false) @map("is_blacklisted")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  eventVendors   EventVendor[]
+  purchaseOrders PurchaseOrder[]
+  vendorPayments VendorPayment[]
+
+  @@map("vendors")
+}
+
+model EventVendor {
+  eventId  BigInt  @map("event_id")
+  vendorId BigInt  @map("vendor_id")
+  scope    String? @db.Text
+  cost     Decimal @db.Decimal(14, 2)
+
+  event  Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, vendorId])
+  @@map("event_vendors")
+}
+
+model PurchaseOrder {
+  id             BigInt    @id @default(autoincrement()) @map("po_id")
+  vendorId       BigInt    @map("vendor_id")
+  eventId        BigInt    @map("event_id")
+  poNumber       String    @unique @map("po_number") @db.VarChar(30) // PO-2026-0001
+  status         String    @default("Draft") @db.VarChar(20) // Draft, PendingApproval, Issued, Completed, Cancelled
+  totalAmount    Decimal   @map("total_amount") @db.Decimal(14, 2)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  vendor         Vendor          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  event          Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  vendorPayments VendorPayment[]
+
+  @@map("purchase_orders")
+}
+
+model VendorPayment {
+  id              BigInt    @id @default(autoincrement()) @map("payment_id")
+  vendorId        BigInt    @map("vendor_id")
+  purchaseOrderId BigInt?   @map("po_id")
+  paymentNumber   String    @unique @map("payment_number") @db.VarChar(30)
+  amount          Decimal   @db.Decimal(14, 2)
+  mode            String    @db.VarChar(20) // BankTransfer, UPI, Cash
+  status          String    @default("Scheduled") @db.VarChar(20) // Scheduled, Paid, Cancelled
+  paymentDate     DateTime? @map("payment_date")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  vendor        Vendor         @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+
+  @@map("vendor_payments")
+}
+
+// ==========================================
+// 8. HOTEL & RESORT PMS
+// ==========================================
+
+model Property {
+  id        BigInt    @id @default(autoincrement()) @map("property_id")
+  companyId BigInt    @map("company_id")
+  name      String    @db.VarChar(150)
+  address   String?   @db.VarChar(255)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  roomTypes RoomType[]
+  rooms     HotelRoom[]
+
+  @@map("properties")
+}
+
+model RoomType {
+  id          BigInt    @id @default(autoincrement()) @map("room_type_id")
+  propertyId  BigInt    @map("property_id")
+  name        String    @db.VarChar(50) // Deluxe, Suite, Executive
+  baseRate    Decimal   @map("base_rate") @db.Decimal(10, 2)
+  maxCapacity Int       @map("max_capacity")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  property Property    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  rooms    HotelRoom[]
+
+  @@map("room_types")
+}
+
+model HotelRoom {
+  id         BigInt    @id @default(autoincrement()) @map("room_id")
+  propertyId BigInt    @map("property_id")
+  roomTypeId BigInt    @map("room_type_id")
+  roomNumber String    @map("room_number") @db.VarChar(20)
+  status     String    @default("Clean") @db.VarChar(20) // Clean, Dirty, OOO (Out of Order), Occupied
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  property     Property       @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  roomType     RoomType       @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  reservations Reservation[]
+  housekeeping Housekeeping[]
+
+  @@unique([propertyId, roomNumber])
+  @@map("hotel_rooms")
+}
+
+model Reservation {
+  id           BigInt    @id @default(autoincrement()) @map("reservation_id")
+  roomId       BigInt?   @map("room_id")
+  guestId      BigInt    @map("guest_id")
+  eventId      BigInt?   @map("event_id")
+  checkIn      DateTime  @map("check_in") @db.Date
+  checkOut     DateTime  @map("check_out") @db.Date
+  status       String    @default("Held") @db.VarChar(20) // Held, Confirmed, CheckedIn, CheckedOut, Cancelled
+  actualRate   Decimal   @map("actual_rate") @db.Decimal(10, 2)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  room           HotelRoom?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  guest          Guest           @relation(fields: [guestId], references: [id], onDelete: Cascade)
+  event          Event?          @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  accommodations Accommodation[]
+
+  @@map("reservations")
+}
+
+model Housekeeping {
+  id          BigInt    @id @default(autoincrement()) @map("task_id")
+  roomId      BigInt    @map("room_id")
+  status      String    @default("Pending") @db.VarChar(20) // Pending, Cleaning, Done, Inspected
+  notes       String?   @db.VarChar(255)
+  assignedTo  String?   @map("assigned_to") @db.VarChar(100) // Staff name/id
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
+  room HotelRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@map("housekeeping")
+}
+
+// ==========================================
+// 9. FINANCE: INVOICES, PAYMENTS, EXPENSES
+// ==========================================
+
+model Invoice {
+  id            BigInt    @id @default(autoincrement()) @map("invoice_id")
+  bookingId     BigInt    @map("booking_id")
+  invoiceNumber String    @unique @map("invoice_number") @db.VarChar(30)
+  type          String    @default("Proforma") @db.VarChar(12) // Proforma, Tax
+  subtotal      Decimal   @db.Decimal(14, 2)
+  tax           Decimal   @db.Decimal(14, 2)
+  total         Decimal   @db.Decimal(14, 2)
+  balance       Decimal   @db.Decimal(14, 2)
+  status        String    @default("Draft") @db.VarChar(15) // Draft, Issued, Paid, PartiallyPaid, Overdue
+  dueDate       DateTime  @map("due_date") @db.Date
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  booking      Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  invoiceLines InvoiceLine[]
+  payments     Payment[]
+
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id          BigInt  @id @default(autoincrement()) @map("line_id")
+  invoiceId   BigInt  @map("invoice_id")
+  description String  @db.VarChar(255)
+  quantity    Int     @default(1)
+  rate        Decimal @db.Decimal(14, 2)
+  taxRate     Decimal @default(18.0) @map("tax_rate") @db.Decimal(5, 2)
+  amount      Decimal @db.Decimal(14, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_lines")
+}
+
+model Payment {
+  id            BigInt   @id @default(autoincrement()) @map("payment_id")
+  invoiceId     BigInt   @map("invoice_id")
+  mode          String   @db.VarChar(15) // UPI, Card, NetBanking, Cash
+  amount        Decimal  @db.Decimal(14, 2)
+  gatewayRef    String?  @map("gateway_ref") @db.VarChar(60) // Transaction ID
+  reconciled    Boolean  @default(false)
+  paymentDate   DateTime @default(now()) @map("payment_date")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+model Expense {
+  id          BigInt    @id @default(autoincrement()) @map("expense_id")
+  companyId   BigInt    @map("company_id")
+  category    String    @db.VarChar(50) // Vendor, Fuel, Marketing, Salary
+  amount      Decimal   @db.Decimal(14, 2)
+  description String?   @db.VarChar(255)
+  status      String    @default("Approved") @db.VarChar(20) // Pending, Approved, Paid
+  expenseDate DateTime  @map("expense_date") @db.Date
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("expenses")
+}
+
+// ==========================================
+// 10. NOTIFICATIONS, TEMPLATES & AUDIT
+// ==========================================
+
+model NotificationTemplate {
+  id        BigInt   @id @default(autoincrement()) @map("template_id")
+  name      String   @unique @db.VarChar(100)
+  channel   String   @db.VarChar(15) // Email, SMS, WhatsApp, Push
+  subject   String?  @db.VarChar(150)
+  body      String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("notification_templates")
+}
+
+model Notification {
+  id         BigInt    @id @default(autoincrement()) @map("notification_id")
+  userId     BigInt    @map("user_id") // Recipient
+  title      String    @db.VarChar(100)
+  message    String    @db.Text
+  isRead     Boolean   @default(false) @map("is_read")
+  sentAt     DateTime  @default(now()) @map("sent_at")
+  readAt     DateTime? @map("read_at")
+
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement()) @map("audit_id")
+  userId    BigInt?  @map("user_id")
+  entity    String   @db.VarChar(50) // E.g., Lead, Booking, Payment
+  entityId  BigInt   @map("entity_id")
+  action    String   @db.VarChar(20) // Create, Update, Delete, Login
+  oldValue  String?  @map("old_value") @db.Text // JSON snapshot
+  newValue  String?  @map("new_value") @db.Text // JSON snapshot
+  ipAddress String?  @map("ip_address") @db.VarChar(45)
+  timestamp DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
+
+// ==========================================
+// 11. TRANSPORTATION & FLEET
+// ==========================================
+
+model Vehicle {
+  id         BigInt          @id @default(autoincrement()) @map("vehicle_id")
+  type       String          @db.VarChar(30) // Sedan, SUV, Tempo, Bus
+  capacity   Int
+  regNo      String          @unique @map("reg_no") @db.VarChar(20)
+  ownerType  String          @map("owner_type") @db.VarChar(10) // Owned, Vendor
+  createdAt  DateTime        @default(now()) @map("created_at")
+  trips      TransportTrip[]
+
+  @@map("vehicles")
+}
+
+model TransportTrip {
+  id          BigInt   @id @default(autoincrement()) @map("trip_id")
+  eventId     BigInt   @map("event_id")
+  vehicleId   BigInt   @map("vehicle_id")
+  driverId    BigInt?  @map("driver_id")
+  guideId     BigInt?  @map("guide_id")
+  routeFrom   String   @map("route_from") @db.VarChar(100)
+  routeTo     String   @map("route_to") @db.VarChar(100)
+  startTime   DateTime @map("start_time")
+  endTime     DateTime @map("end_time")
+  status      String   @default("Scheduled") @db.VarChar(20) // Scheduled, Live, Completed, Cancelled
+  cost        Decimal  @default(0.0) @db.Decimal(10, 2)
+  manifest    String?  @db.Text // JSON list of passengers / notes
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  event      Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  vehicle    Vehicle          @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driver     User?            @relation("TripDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  guide      User?            @relation("TripGuide", fields: [guideId], references: [id], onDelete: SetNull)
+  passengers TripPassenger[]
+
+  @@map("transport_trips")
+}
+
+model TripPassenger {
+  tripId      BigInt @map("trip_id")
+  passengerName String @map("passenger_name") @db.VarChar(100)
+  phone       String? @db.VarChar(20)
+
+  trip        TransportTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@id([tripId, passengerName])
+  @@map("trip_passengers")
+}
