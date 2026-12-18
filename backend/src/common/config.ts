@@ -19,8 +19,14 @@ export function getJwtRefreshSecret(): string {
 
 export function getCorsOrigins(): string[] {
   const raw = process.env.CORS_ORIGINS;
-  if (raw && raw.trim().length > 0) {
-    return raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const list =
+    raw && raw.trim().length > 0
+      ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+      : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
+  const renderUrl = process.env.RENDER_EXTERNAL_URL?.trim();
+  if (renderUrl && !list.includes(renderUrl)) {
+    list.push(renderUrl);
   }
-  return ['http://localhost:3000', 'http://127.0.0.1:3000'];
+  return list;
 }

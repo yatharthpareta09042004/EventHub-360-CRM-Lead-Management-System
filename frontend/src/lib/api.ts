@@ -1,8 +1,10 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/auth';
 
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
 const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL: `${API_ORIGIN}/api/v1`,
   withCredentials: true,
 });
 
@@ -37,7 +39,7 @@ api.interceptors.response.use(
         try {
           if (!refreshPromise) {
             refreshPromise = axios
-              .post('/api/v1/auth/refresh', { refreshToken })
+              .post(`${API_ORIGIN}/api/v1/auth/refresh`, { refreshToken })
               .then((res) => {
                 const { accessToken, refreshToken: newRefresh, user } = res.data;
                 useAuthStore.getState().login(accessToken, user, newRefresh);

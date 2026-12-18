@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../store/auth';
 
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 let sharedSocket: Socket | null = null;
 let currentToken: string | null = null;
 
@@ -18,7 +19,7 @@ export function getRealtimeSocket(tenantId?: string | null): Socket | null {
 
   if (!sharedSocket) {
     currentToken = token;
-    sharedSocket = io('/notifications', {
+    sharedSocket = io(`${API_ORIGIN}/notifications`, {
       path: '/socket.io',
       transports: ['websocket', 'polling'],
       auth: { token },
